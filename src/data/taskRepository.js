@@ -1,105 +1,72 @@
 /**
  * DATA LAYER — Agenda repository
  * ------------------------------------------------------------------
- * The only file that knows the on-disk shape of your data. Everything
- * above it (src/state) just calls loadAgendaData()/saveAgendaData() with
- * plain JavaScript objects and has no idea Supabase exists.
+ * The only file that knows how the agenda is stored: as one encrypted
+ * blob in Supabase, plus an encrypted "pending" copy on this device.
+ * Everything above this layer deals in plain objects and never sees
+ * Supabase, ciphertext, or localStorage.
  *
- * Data is stored as JSON (serialized to a string) in Supabase, protected
- * by the account login, TLS in transit, Supabase's encryption-at-rest,
- * and Row-Level Security (a user can only ever read/write their own rows
- * — enforced by Postgres, see supabase/schema.sql). This is the same
- * security model mainstream productivity apps use; there is no separate
- * encryption passphrase to remember.
+ * It hands the sync engine (src/state/syncEngine.js) two collaborators:
  *
- * IMPORTANT — why we JSON.stringify/parse here:
- * The app_storage.value column is TEXT (it originally held encrypted
- * ciphertext strings). A raw JavaScript object does NOT round-trip through
- * a text column — it comes back out as a string — so storing an object
- * directly made every load look like "no data," which silently reseeded
- * and overwrote real tasks. We therefore always persist a string and parse
- * it back on read.
+ *   remote  — load() / save(): the server copy. save() is VERSION-CHECKED:
+ *             it only succeeds if the row hasn't changed since we read it,
+ *             otherwise it reports a conflict so the engine can merge.
+ *   pending — read() / write() / clear(): a copy of any not-yet-uploaded
+ *             changes, kept in this browser's localStorage, encrypted with
+ *             the same key as everything else. This is what rescues a
+ *             check-off if the tab is refreshed or closed before the
+ *             upload finishes.
+ *
+ * The encryption key is passed in; this file never creates or stores it
+ * (that's EncryptionGate's job). The salt is stored unencrypted on
+ * purpose — see crypto.js.
  * ------------------------------------------------------------------
  */
 import { storage } from "./storage.js";
+import { encryptJSON, decryptJSON } from "./crypto.js";
 
 const STORAGE_KEY = "agenda:v1";
+const SALT_KEY = "agenda:salt";
 
-/**
- * A unique id for THIS browser tab/session. We stamp every save with it so
- * that when a write echoes back over Realtime we can recognize our own write
- * and ignore it — only writes made somewhere else (another device or tab)
- * should trigger a live refresh. It's stored under `__writer` inside the
- * saved JSON and stripped out again on load so it never reaches app state.
- */
-export const CLIENT_ID =
-  typeof crypto !== "undefined" && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `c_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-
-function stripMeta(obj) {
-  if (obj && typeof obj === "object" && "__writer" in obj) {
-    const { __writer, ...rest } = obj;
-    return rest;
-  }
-  return obj;
+export async function loadSalt() {
+  const res = await storage.get(SALT_KEY, false);
+  return res ? res.value : null;
 }
 
-// Parse a stored TEXT value into an agenda object, or null if it isn't one.
-// Shared by loadAgendaData and the Realtime handler.
-function parseStored(v) {
-  if (v && typeof v === "object") return stripMeta(v);
-  if (typeof v === "string") {
-    try {
-      const parsed = JSON.parse(v);
-      if (parsed && typeof parsed === "object") return stripMeta(parsed);
-      return null;
-    } catch {
-      // Not valid JSON — legacy ciphertext from the old end-to-end-encrypted
-      // scheme, which we can no longer read. Treat as "no data".
-      return null;
-    }
-  }
-  return null;
-}
-
-export async function loadAgendaData() {
-  const res = await storage.get(STORAGE_KEY, false);
-  if (!res) return null;
-  return parseStored(res.value);
-}
-
-export async function saveAgendaData(data) {
-  // Serialize to a string so it matches the TEXT column and round-trips
-  // reliably on the next load. `__writer` tags the write as ours.
-  await storage.set(STORAGE_KEY, JSON.stringify({ ...data, __writer: CLIENT_ID }), false);
+export async function saveSalt(saltBase64) {
+  await storage.set(SALT_KEY, saltBase64, false);
 }
 
 /**
- * Live sync. Calls `onRemoteChange(data)` whenever the agenda is written from
- * another device or tab, where `data` is the parsed agenda object. Our own
- * writes are filtered out (by the `__writer` stamp). If the change event
- * can't be read directly (e.g. the payload was too large and got truncated),
- * `onRemoteChange(undefined)` is called to signal "something changed — go
- * re-fetch." Returns an unsubscribe function.
+ * Used by EncryptionGate to verify a passphrase. Throws if the key is
+ * wrong (AES-GCM authentication fails); resolves to null if there's no
+ * saved data yet.
  */
-export function subscribeAgenda(onRemoteChange) {
-  return storage.subscribe(STORAGE_KEY, false, (payload) => {
-    const raw = payload?.new?.value;
-    if (typeof raw !== "string") {
-      // No usable value on the event (truncated, or a DELETE). Signal refetch.
-      onRemoteChange(undefined);
-      return;
-    }
-    let parsedRaw;
-    try {
-      parsedRaw = JSON.parse(raw);
-    } catch {
-      onRemoteChange(undefined);
-      return;
-    }
-    if (!parsedRaw || typeof parsedRaw !== "object") return;
-    if (parsedRaw.__writer === CLIENT_ID) return; // our own echo — ignore
-    onRemoteChange(stripMeta(parsedRaw));
-  });
+export async function loadAgendaData(encryptionKey) {
+  const row = await storage.getWithMeta(STORAGE_KEY);
+  if (!row) return null;
+  return decryptJSON(encryptionKey, row.value);
 }
+
+export function createRemoteRepo(encryptionKey) {
+  return {
+    async load() {
+      const row = await storage.getWithMeta(STORAGE_KEY);
+      if (!row) return null;
+      return { data: await decryptJSON(encryptionKey, row.value), version: row.updated_at };
+    },
+
+    async save(data, expectedVersion, { force = false } = {}) {
+      const packed = await encryptJSON(encryptionKey, data);
+      let row;
+      if (force) row = await storage.upsertWithMeta(STORAGE_KEY, packed);
+      else if (expectedVersion == null) row = await storage.insertOnce(STORAGE_KEY, packed);
+      else row = await storage.updateIfVersion(STORAGE_KEY, packed, expectedVersion);
+      return row ? { ok: true, version: row.updated_at } : { ok: false, conflict: true };
+    },
+  };
+}
+
+// The on-device "pending" copy lives in its own file so it can be tested
+// without Supabase. Re-exported here so callers keep one import.
+export { createPendingStore } from "./pendingStore.js";
