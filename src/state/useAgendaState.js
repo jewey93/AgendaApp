@@ -34,6 +34,24 @@ import { generateId } from "../domain/id.js";
 
 const DEFAULT_POMODORO = { secs: 60 * 60, running: false, mode: "focus" };
 
+// Canonical JSON for an agenda snapshot. Used in one place so the "did
+// anything change?" comparisons (local vs. last-saved vs. server) all speak
+// the exact same string — same key order, same defaults.
+function snapshotJSON(s) {
+  return JSON.stringify({
+    tasks: s.tasks || [],
+    goals: s.goals || [],
+    fitness: s.fitness || { water: {}, weight: [] },
+    dayNotes: s.dayNotes || {},
+    weekGoals: s.weekGoals || [],
+    journalEntries: s.journalEntries || [],
+    events: s.events || [],
+    dark: !!s.dark,
+    streak: s.streak ?? 0,
+    pomodoro: s.pomodoro || DEFAULT_POMODORO,
+  });
+}
+
 function seedTasks() {
   const t = todayISO();
   return [
@@ -76,6 +94,12 @@ export function useAgendaState() {
   // same content, so we don't immediately write it straight back out (which
   // the other device would then re-apply and re-send, forever).
   const lastPersistedRef = useRef(null);
+  // The canonical JSON of the CURRENT in-memory state, refreshed every render
+  // (below, just before the return). syncFromServer reads it to tell whether
+  // we have unsaved local edits before it dares apply a server copy.
+  const stateJsonRef = useRef(null);
+  // Guards against two server pulls overlapping.
+  const inFlightRef = useRef(false);
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2200); };
 
@@ -101,10 +125,17 @@ export function useAgendaState() {
     setLoadError(false);
     try {
       const d = await loadAgendaData();
-      if (d) {
-        // Seed only when storage has literally no tasks yet (first-ever run).
-        applyData(d.tasks?.length ? d : { ...d, tasks: seedTasks() });
+      if (d && d.tasks?.length) {
+        applyData(d);
+        // Mark this exact content as "already persisted" so we don't do a
+        // redundant save-on-load, and so syncFromServer sees us as in-sync.
+        lastPersistedRef.current = snapshotJSON({ ...d, streak: computeStreak(d.tasks, todayISO()) });
+      } else if (d) {
+        // Row exists but has no tasks → first real use: show the starter set
+        // and let the save effect persist it (leave lastPersistedRef null).
+        applyData({ ...d, tasks: seedTasks() });
       } else {
+        // No row at all (brand-new account).
         setTasks(seedTasks());
       }
       // Only now is it safe to persist: we have confirmed what's in storage
@@ -129,44 +160,55 @@ export function useAgendaState() {
     loadData();
   }, [loadData]);
 
-  // ---- live sync: apply writes made on other devices/tabs ----
-  // Once we've loaded, subscribe to Realtime changes on this user's agenda
-  // row. When another device adds or deletes a task (or changes anything),
-  // the update is pushed here and applied to state automatically — no manual
-  // refresh. Our own writes are filtered out upstream (see subscribeAgenda).
+  // ---- cross-device sync: pull server changes without a manual refresh ----
+  // Rather than depend on Supabase Realtime being toggled on (which it isn't),
+  // we simply re-read the server copy whenever the tab regains focus or
+  // becomes visible, and on a short timer while visible. A guard makes this
+  // safe: we only apply the server copy when we have NO unsaved local edits,
+  // so a pull can never wipe something you just typed. (If Realtime IS enabled
+  // it just triggers the same pull instantly — see the subscription below.)
+  const syncFromServer = useCallback(async () => {
+    if (inFlightRef.current) return;
+    // Only pull when the current state already matches what we last saved or
+    // synced — i.e. there are no pending local edits to protect.
+    if (stateJsonRef.current !== lastPersistedRef.current) return;
+    inFlightRef.current = true;
+    try {
+      const d = await loadAgendaData();
+      if (!d) return;
+      const remoteJson = snapshotJSON({ ...d, streak: computeStreak(d.tasks || [], todayISO()) });
+      if (remoteJson === lastPersistedRef.current) return; // server has nothing new
+      lastPersistedRef.current = remoteJson;
+      applyData(d);
+      showToast("Synced");
+    } catch {
+      /* transient read failure — the next focus/timer tick will try again */
+    } finally {
+      inFlightRef.current = false;
+    }
+  }, [applyData]);
+
   useEffect(() => {
     if (!ready) return;
-    const unsubscribe = subscribeAgenda((d) => {
-      const handle = (data) => {
-        if (!data) return;
-        // Record this remote content as "already persisted" (using the streak
-        // our own effect will recompute, so the snapshot matches exactly) so
-        // the save effect won't bounce it straight back out and start an echo
-        // loop with the other device.
-        lastPersistedRef.current = JSON.stringify({
-          tasks: data.tasks || [],
-          goals: data.goals || [],
-          fitness: data.fitness || { water: {}, weight: [] },
-          dayNotes: data.dayNotes || {},
-          weekGoals: data.weekGoals || [],
-          journalEntries: data.journalEntries || [],
-          events: data.events || [],
-          dark: !!data.dark,
-          streak: computeStreak(data.tasks || [], todayISO()),
-          pomodoro: data.pomodoro || DEFAULT_POMODORO,
-        });
-        applyData(data);
-        showToast("Synced");
-      };
-      if (d === undefined) {
-        // Event arrived but we couldn't read its payload — re-fetch the row.
-        loadAgendaData().then(handle).catch(() => {});
-      } else {
-        handle(d);
-      }
-    });
+    const pull = () => { if (document.visibilityState !== "hidden") syncFromServer(); };
+    window.addEventListener("focus", pull);
+    document.addEventListener("visibilitychange", pull);
+    const id = setInterval(pull, 30000);
+    pull(); // pick up anything that changed between the initial load and now
+    return () => {
+      window.removeEventListener("focus", pull);
+      document.removeEventListener("visibilitychange", pull);
+      clearInterval(id);
+    };
+  }, [ready, syncFromServer]);
+
+  // If Supabase Realtime happens to be enabled, route its push events through
+  // the same guarded pull so remote edits also show up instantly.
+  useEffect(() => {
+    if (!ready) return;
+    const unsubscribe = subscribeAgenda(() => syncFromServer());
     return unsubscribe;
-  }, [ready, applyData]);
+  }, [ready, syncFromServer]);
 
   // Manual retry for the error screen. Resets the once-only guard so the
   // load can actually run again.
@@ -182,7 +224,7 @@ export function useAgendaState() {
     // ahead of the load and blank out stored data.
     if (!ready) return;
     const snapshot = { tasks, goals, fitness, dayNotes, weekGoals, journalEntries, events, dark, streak, pomodoro };
-    const json = JSON.stringify(snapshot);
+    const json = snapshotJSON(snapshot);
     // Nothing changed since the last save/sync — skip. This also stops a
     // live-synced update from echoing back out to the other device.
     if (json === lastPersistedRef.current) return;
@@ -395,6 +437,11 @@ export function useAgendaState() {
   useEffect(() => {
     setStreak(computeStreak(tasks, todayISO()));
   }, [tasks]);
+
+  // Keep a live snapshot of the current state so syncFromServer (which runs
+  // from event handlers, outside render) can tell whether there are unsaved
+  // local edits before it applies anything from the server.
+  stateJsonRef.current = snapshotJSON({ tasks, goals, fitness, dayNotes, weekGoals, journalEntries, events, dark, streak, pomodoro });
 
   return {
     ready, loadError, retryLoad,
