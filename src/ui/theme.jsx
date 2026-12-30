@@ -538,6 +538,11 @@ export function GlobalStyle() {
       .toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background: var(--text); color: var(--bg); padding:10px 18px; border-radius:10px; font-size:13px; font-weight:600; z-index:60; box-shadow: 0 8px 24px rgba(0,0,0,0.25); }
 
       /* ---------- Two-factor (Security) modal ---------- */
+      .sec-divider { border:none; border-top:1px solid var(--border); margin:6px 0 2px; }
+      .sec-title { font-size:14px; font-weight:700; margin:0; }
+      .sec-key { font-family:'IBM Plex Mono',monospace; font-size:16px; line-height:1.8; letter-spacing:0.04em; text-align:center; background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:12px; user-select:all; }
+      .sec-msg { font-size:13px; line-height:1.5; margin:0; color:var(--danger); }
+      .sec-form { display:flex; flex-direction:column; gap:12px; }
       .sec-text { font-size:13px; color: var(--text-muted); line-height:1.55; margin:0; }
       .sec-status { display:flex; align-items:center; gap:8px; font-size:13.5px; padding:10px 12px; border-radius:10px; font-weight:500; }
       .sec-status.on { background: var(--secondary-soft); color: var(--secondary); }

@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "./data/supabaseClient";
-import App from "./App.jsx";
+import EncryptionGate from "./EncryptionGate.jsx";
+import WelcomeScreen from "./ui/WelcomeScreen.jsx";
+import { authStyles } from "./ui/authStyles.js";
 import { LogIn, UserPlus, Loader2, Sparkles, KeyRound, ArrowLeft, ShieldCheck } from "lucide-react";
 
 export default function AuthGate() {
   const [session, setSession] = useState(undefined); // undefined = loading, null = logged out
-  const [mode, setMode] = useState("login"); // login | signup | forgot | reset
+  const [mode, setMode] = useState("welcome"); // welcome | login | signup | forgot | reset
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -33,6 +35,26 @@ export default function AuthGate() {
     });
     return () => sub.subscription.unsubscribe();
   }, []);
+
+  // Welcome screen <-> login/sign-up. Each step from the welcome screen adds
+  // a browser history entry, so the phone's or browser's Back button returns
+  // to the welcome screen instead of leaving the site.
+  useEffect(() => {
+    const onBack = (e) => {
+      const next = e.state?.authMode || "welcome";
+      setMode((m) => (m === "reset" ? m : next));
+      setError(""); setNotice("");
+    };
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, []);
+
+  const openForm = (next) => {
+    window.history.pushState({ authMode: next }, "");
+    clearMessages();
+    setMode(next);
+    window.scrollTo(0, 0);
+  };
 
   // Whenever we have a (non-recovery) session, work out whether 2FA still
   // needs to be satisfied for this session before the app is shown.
@@ -130,10 +152,13 @@ export default function AuthGate() {
   };
 
   if (session === undefined) {
+    // Plain on purpose: this shows for a moment before we know whether to
+    // open the app or the welcome screen, so it shouldn't look like either.
     return (
-      <AuthShell>
+      <div className="auth-screen">
+        <style>{authStyles}</style>
         <div className="auth-loading"><Loader2 size={22} className="spin" /> Loading…</div>
-      </AuthShell>
+      </div>
     );
   }
 
@@ -166,6 +191,10 @@ export default function AuthGate() {
   }
 
   if (!session) {
+    if (mode === "welcome") {
+      return <WelcomeScreen onSignUp={() => openForm("signup")} onLogIn={() => openForm("login")} />;
+    }
+
     if (mode === "forgot") {
       return (
         <AuthShell>
@@ -226,6 +255,9 @@ export default function AuthGate() {
           >
             {mode === "login" ? "Need an account? Sign up" : "Already have an account? Log in"}
           </button>
+          <button className="auth-switch" onClick={() => { setMode("welcome"); clearMessages(); window.scrollTo(0, 0); }}>
+            <ArrowLeft size={12} style={{ verticalAlign: "-1px", marginRight: 4 }} /> Back to welcome page
+          </button>
         </div>
       </AuthShell>
     );
@@ -269,7 +301,16 @@ export default function AuthGate() {
     );
   }
 
-  return <App session={session} onLogout={() => supabase.auth.signOut()} />;
+  // Signed in. The agenda itself is locked with a passphrase that never
+  // reaches the server, so there's one more step before the app opens.
+  return (
+    <EncryptionGate
+      key={session.user.id}
+      session={session}
+      loginPassword={password}
+      onLogout={() => { setPassword(""); return supabase.auth.signOut(); }}
+    />
+  );
 }
 
 /**
@@ -327,121 +368,3 @@ function AuthVisual() {
     </div>
   );
 }
-
-const authStyles = `
-  .auth-screen {
-    min-height: 100vh;
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: #0F1520;
-    font-family: 'Inter', system-ui, sans-serif;
-    color: #E8ECF1;
-    padding: 20px;
-  }
-  .auth-loading { display:flex; align-items:center; gap:10px; color:#93A0B4; padding: 32px 28px; }
-  .spin { animation: spin 1s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-
-  .auth-shell {
-    display: flex;
-    width: 100%;
-    max-width: 900px;
-    min-height: 540px;
-    border-radius: 20px;
-    overflow: hidden;
-    box-shadow: 0 30px 80px rgba(0,0,0,0.4);
-  }
-  .auth-visual {
-    flex: 1 1 44%;
-    background: linear-gradient(160deg, #16203a, #0F1520 70%);
-    padding: 44px 40px;
-    display: flex;
-    align-items: center;
-    position: relative;
-    overflow: hidden;
-  }
-  .auth-visual::before {
-    content: "";
-    position: absolute;
-    top: -60px; right: -60px;
-    width: 260px; height: 260px;
-    background: radial-gradient(circle, rgba(91,141,239,0.25), transparent 70%);
-  }
-  .auth-visual-inner { position: relative; z-index: 1; width: 100%; }
-  .auth-visual-brand { display:flex; align-items:center; gap:8px; font-weight:700; font-size:19px; color:#F5A25E; margin-bottom:10px; }
-  .auth-visual-tag { color:#93A0B4; font-size:13.5px; margin-bottom:26px; max-width:280px; line-height:1.55; }
-  .auth-mock-card {
-    background: #161E2C;
-    border: 1px solid #26314480;
-    border-radius: 14px;
-    padding: 16px 18px;
-    box-shadow: 0 16px 36px rgba(0,0,0,0.35);
-    max-width: 300px;
-  }
-  .auth-mock-head { display:flex; justify-content:space-between; align-items:baseline; font-weight:700; font-size:13px; margin-bottom:10px; color:#E8ECF1; }
-  .auth-mock-date { color:#93A0B4; font-weight:500; font-size:11.5px; }
-  .auth-mock-row { display:flex; align-items:center; gap:8px; padding:7px 0; font-size:12px; border-top:1px solid #22304480; }
-  .auth-mock-row:first-of-type { border-top:none; }
-  .auth-mock-dot { width:7px; height:7px; border-radius:50%; flex-shrink:0; }
-  .auth-mock-check {
-    width:14px; height:14px; border-radius:5px; background:#3FBF8C; color:#0F1520;
-    font-size:10px; display:flex; align-items:center; justify-content:center; flex-shrink:0; font-weight:700;
-  }
-  .auth-mock-time { color:#93A0B4; font-family: ui-monospace, 'Courier New', monospace; font-size:11px; width:38px; flex-shrink:0; }
-  .auth-mock-title { color:#E8ECF1; }
-  .auth-mock-row.done .auth-mock-title { color:#93A0B4; text-decoration: line-through; }
-  .auth-mock-progress { height:5px; background:#1C2536; border-radius:4px; overflow:hidden; margin-top:12px; }
-  .auth-mock-progress-fill { height:100%; width:45%; background:#5B8DEF; }
-
-  .auth-panel {
-    flex: 1 1 56%;
-    background: #161E2C;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 40px 32px;
-  }
-  .auth-panel .auth-card { box-shadow: none; border: none; }
-  .auth-panel .auth-loading { padding: 0; }
-
-  @media (max-width: 760px) {
-    .auth-visual { display: none; }
-    .auth-shell { box-shadow: none; border-radius: 0; min-height: auto; max-width: 400px; }
-    .auth-panel { background: transparent; padding: 0; }
-    .auth-panel .auth-card { box-shadow: 0 20px 60px rgba(0,0,0,0.35); border: 1px solid #26314480; }
-  }
-
-  .auth-card {
-    background: #161E2C;
-    border: 1px solid #26314480;
-    border-radius: 16px;
-    padding: 32px 28px;
-    width: 100%;
-    max-width: 360px;
-    box-shadow: 0 20px 60px rgba(0,0,0,0.35);
-  }
-  .auth-brand { display:flex; align-items:center; gap:8px; font-weight:700; font-size:18px; color:#F5A25E; margin-bottom:4px; }
-  .auth-sub { color:#93A0B4; font-size:13px; margin-bottom:18px; line-height:1.5; }
-  .auth-msg { font-size:12.5px; padding:8px 10px; border-radius:8px; margin-bottom:12px; }
-  .auth-msg.error { background: rgba(239,111,102,0.15); color:#EF6F66; }
-  .auth-msg.notice { background: rgba(63,191,140,0.15); color:#3FBF8C; }
-  .auth-card form { display:flex; flex-direction:column; gap:14px; }
-  .auth-card label { display:flex; flex-direction:column; gap:5px; font-size:12px; font-weight:600; color:#93A0B4; }
-  .auth-card input {
-    border:1px solid #2A3547; border-radius:8px; padding:9px 11px;
-    background:#1C2536; color:#E8ECF1; font-size:13.5px; outline:none;
-  }
-  .auth-card input:focus { border-color:#5B8DEF; }
-  .auth-card button[type="submit"] {
-    display:flex; align-items:center; justify-content:center; gap:7px;
-    background:#5B8DEF; color:#fff; border:none; padding:10px 14px;
-    border-radius:9px; font-weight:600; font-size:13.5px; cursor:pointer; margin-top:4px;
-  }
-  .auth-card button[type="submit"]:disabled { opacity:0.6; cursor:default; }
-  .auth-switch {
-    display:block; width:100%; text-align:center; background:none; border:none;
-    color:#93A0B4; font-size:12.5px; margin-top:12px; cursor:pointer; text-decoration:underline;
-  }
-`;

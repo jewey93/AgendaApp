@@ -63,9 +63,9 @@ Supabase instead of disappearing on refresh.
 
 ## How data is stored
 
-The app persists its state as JSON under one row per user in the
-`app_storage` table (mirroring how it worked in the browser-only prototype,
-just server-side now). Row Level Security enforces that a user can only
+The app encrypts its state and saves it as one row per user in the
+`app_storage` table, next to a second row holding that user's lock (see
+"Security" below). Row Level Security enforces that a user can only
 read or write rows where `user_id` matches their own authenticated session
 — this is checked by Postgres itself, not just the app's code, so it holds
 even if someone tampers with API requests directly.
@@ -107,16 +107,24 @@ Press `Cmd/Ctrl + Enter` to capture everything on the page at once.
 
 ## Security
 
-Your data is end-to-end encrypted: everything is encrypted in your
-browser with a passphrase only you know, before it's ever sent to
-Supabase. Supabase only ever stores unreadable ciphertext — not even a
-database breach would expose your notes. Full explanation in
-`ARCHITECTURE.md` under "Security: what changed and why."
+Agendas are end-to-end encrypted: everything is encrypted in the browser
+with a passphrase only that person knows, before it's sent to Supabase.
+Whoever runs the app, or gets hold of the database, sees only ciphertext.
+They can still see account emails, when an agenda was last saved, and
+roughly how big it is. Details are in `ARCHITECTURE.md` under "Security".
 
-**Important:** the first time you log in, you'll be asked to create an
-encryption passphrase (separate from your login password). There is no
-recovery for this — write it down somewhere safe. This is intentional:
-a recoverable passphrase would mean someone else could get in too.
+- The first time someone logs in, they choose a passphrase (separate from
+  their login password) and save a recovery key.
+- **Forgot the passphrase?** The recovery key opens the agenda and lets
+  them choose a new one.
+- **Lost both?** Nobody can open that agenda, including you. The only
+  option is to erase it and start again.
+- Both can be changed later from **Security** in the sidebar.
+
+Agendas saved before this was added are encrypted the next time their
+owner logs in and sets a passphrase. Until then they stay readable in the
+database, and Supabase backups made before then keep a readable copy until
+they expire.
 
 ## Also included
 
@@ -149,9 +157,6 @@ generated client-side on load), a mobile top-bar for navigation below
 - No automated tests yet. `src/domain/` is pure functions with zero
   dependencies — the highest-value starting point (Vitest works
   natively with this Vite setup).
-- No encrypted recovery key — a lost passphrase is unrecoverable by
-  design (see `ARCHITECTURE.md`). Worth a deliberate design pass if
-  losing access becomes a real support burden.
 - No offline/PWA support — every action needs a live Supabase
   connection.
 - No strict Content Security Policy — `vercel.json` sets baseline
