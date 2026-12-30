@@ -120,18 +120,34 @@ export function replaceRangeWithChip(range, chipNode) {
 // <div>s on Enter, which vary in shape by browser) — keeps the
 // editable region a flat, predictable sequence of text/chip/<br>
 // nodes, which is what makes serializeEditableContent() simple.
+//
+// A <br> with nothing after it doesn't show as a new line: the browser
+// keeps the caret on the line above, so the next task typed there would
+// join the previous one. When the break lands at the very end, a second
+// <br> goes after it to hold the new line open. It only ever adds a
+// trailing blank line to the text, which the parser ignores.
 export function insertBreakAtCaret() {
   const range = getCaretRange();
   if (!range) return;
   range.deleteContents();
   const br = document.createElement("br");
   range.insertNode(br);
+  if (isLastVisibleNode(br)) br.after(document.createElement("br"));
   const after = document.createRange();
   after.setStartAfter(br);
   after.collapse(true);
   const sel = window.getSelection();
   sel.removeAllRanges();
   sel.addRange(after);
+}
+
+// Splitting a text node at its end leaves an empty text node behind, so
+// "nothing after it" has to look past those.
+function isLastVisibleNode(node) {
+  for (let next = node.nextSibling; next; next = next.nextSibling) {
+    if (next.nodeType !== Node.TEXT_NODE || next.nodeValue !== "") return false;
+  }
+  return true;
 }
 
 // Used by the tap-to-insert shorthand toolbar (@ # ! ~ buttons) so
