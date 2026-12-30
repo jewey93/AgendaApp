@@ -18,7 +18,7 @@ export const storage = {
     const user_id = await currentUserId();
     const { data, error } = await supabase
       .from("app_storage")
-      .select("key, value, shared")
+      .select("key, value, shared, updated_at")
       .eq("user_id", user_id)
       .eq("key", key)
       .eq("shared", shared)
@@ -36,6 +36,44 @@ export const storage = {
       .single();
     if (error) throw error;
     return data;
+  },
+
+  /** Creates a row, or returns false if one already exists. Never overwrites. */
+  async insert(key, value, shared = false) {
+    const user_id = await currentUserId();
+    const { error } = await supabase.from("app_storage").insert({ user_id, key, value, shared });
+    if (error?.code === "23505") return false; // unique (user_id, key, shared)
+    if (error) throw error;
+    return true;
+  },
+
+  /** Changes an existing row, or returns false if it's gone. Never creates one. */
+  async update(key, value, shared = false) {
+    const user_id = await currentUserId();
+    const { data, error } = await supabase
+      .from("app_storage")
+      .update({ value })
+      .eq("user_id", user_id)
+      .eq("key", key)
+      .eq("shared", shared)
+      .select("key");
+    if (error) throw error;
+    return data.length > 0;
+  },
+
+  /** Deletes a row only if nobody has written to it since `updated_at`. */
+  async deleteIfUnchanged(key, updated_at, shared = false) {
+    const user_id = await currentUserId();
+    const { data, error } = await supabase
+      .from("app_storage")
+      .delete()
+      .eq("user_id", user_id)
+      .eq("key", key)
+      .eq("shared", shared)
+      .eq("updated_at", updated_at)
+      .select("key");
+    if (error) throw error;
+    return data.length > 0;
   },
 
   async delete(key, shared = false) {

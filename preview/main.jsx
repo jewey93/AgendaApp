@@ -9,7 +9,7 @@ import "../src/index.css";
 // vite.preview.config.js), so useAgendaState loads no data and falls back
 // to its seeded demo tasks.
 function Preview() {
-  const state = useAgendaState("preview-key");
+  const state = useAgendaState({ id: "preview", key: null });
   return <AppShell state={state} userEmail="demo@dailyagenda.app" onLogout={() => {}} />;
 }
 

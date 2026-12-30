@@ -1,5 +1,5 @@
 /**
- * UI LAYER — SecurityModal (two-factor authentication)
+ * UI LAYER — SecurityModal (two-factor login + passphrase settings)
  * ------------------------------------------------------------------
  * Lets the signed-in user turn on TOTP two-factor auth (Google
  * Authenticator, Authy, 1Password, etc.) or turn it off again. All the
@@ -15,6 +15,7 @@
  */
 import React, { useEffect, useState } from "react";
 import { supabase } from "../data/supabaseClient";
+import PassphraseSettings from "./PassphraseSettings.jsx";
 import { X, ShieldCheck, ShieldOff, Loader2, Copy, Check } from "lucide-react";
 
 export default function SecurityModal({ onClose }) {
@@ -104,7 +105,7 @@ export default function SecurityModal({ onClose }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h3><ShieldCheck size={17} style={{ verticalAlign: "-3px", marginRight: 7 }} />Two-factor authentication</h3>
+          <h3><ShieldCheck size={17} style={{ verticalAlign: "-3px", marginRight: 7 }} />Security</h3>
           <button className="icon-btn tiny" onClick={onClose} aria-label="Close"><X size={15} /></button>
         </div>
 
@@ -162,6 +163,7 @@ export default function SecurityModal({ onClose }) {
               </div>
             </>
           )}
+          {!enroll && <PassphraseSettings />}
         </div>
       </div>
     </div>

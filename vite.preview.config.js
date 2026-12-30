@@ -12,7 +12,7 @@ function mockRepositoryPlugin() {
     name: "mock-task-repository",
     enforce: "pre",
     async resolveId(source, importer) {
-      if (source.includes("taskRepository") && importer && !importer.includes("preview/")) {
+      if (source.includes("taskRepository") && importer?.includes("useAgendaState")) {
         return mock;
       }
       return null;

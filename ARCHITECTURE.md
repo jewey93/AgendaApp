@@ -155,45 +155,37 @@ If you ever swap browser notifications for, say, email reminders sent from
 a server, only `src/data/notifier.js` changes — the domain rule for "due
 soon" and the bell's UI don't need to know or care.
 
-## Security: what changed and why
+## Security: how the encryption works
 
 Row Level Security (see `supabase/schema.sql`) stops other *users* from
-reading your data. It does not stop Supabase itself, or anyone who ever
-gained direct database access, from reading it — RLS is enforced at query
-time, but the stored bytes are still plain text underneath.
+reading your data. It does not stop whoever runs the database. So agendas
+are **encrypted in the browser before they're sent to Supabase**.
 
-To close that gap, everything now gets **encrypted in the browser before
-it's sent to Supabase at all**:
+Each account has one random data key, which encrypts the agenda. That key
+is stored only in locked form, twice: once locked with the passphrase and
+once with the recovery key. Either opens it. Changing the passphrase
+re-locks the data key and never touches the agenda.
 
-- `src/data/crypto.js` — the only file that knows Web Crypto exists.
-  `createEncryptionKey()` stretches a passphrase into an AES-256 key via
-  PBKDF2 (200,000 iterations — slow on purpose, to resist brute-forcing).
-  `encryptJSON()`/`decryptJSON()` do the actual AES-GCM encryption.
-- `src/data/taskRepository.js` — now encrypts on `saveAgendaData()` and
-  decrypts on `loadAgendaData()`. Everything above this layer still just
-  hands over plain JavaScript objects; it has no idea encryption exists.
-- `src/EncryptionGate.jsx` — a new screen between login and the app. On
-  first use it has you set a passphrase (separate from your login
-  password) and generates a random, non-secret salt. On every return
-  visit, it has you re-enter that passphrase, derives the key, and
-  attempts a real decrypt as verification — a wrong passphrase makes
-  AES-GCM's built-in authentication check fail, which becomes the
-  "Incorrect passphrase" message rather than a generic crash.
+- `src/data/crypto.js` is the only file that knows Web Crypto exists:
+  AES-256-GCM for encrypting, PBKDF2 (600,000 rounds) to make guessing slow.
+- `src/data/vault.js` creates, opens and changes the lock, and moves older
+  readable agendas behind it. The readable copy is deleted only after the
+  encrypted one has been read back and opened with both secrets.
+- `src/data/taskRepository.js` encrypts on save and decrypts on load.
+- `src/data/deviceKey.js` keeps a device unlocked. It stores a key the
+  browser can use but won't reveal, never the passphrase.
+- `src/EncryptionGate.jsx` is the set of screens between login and the app.
 
-**The honest tradeoff:** the encryption passphrase is never stored
-anywhere, by design — that's what makes it real encryption instead of a
-locked drawer with a spare key taped underneath. If you forget it, that
-data is gone. `EncryptionGate.jsx` warns about this on the setup screen.
-Writing it down somewhere safe (a password manager, ideally) is worth
-doing the moment you set it.
+**The tradeoff:** if someone loses both their passphrase and recovery key,
+their agenda is gone. An earlier version had no recovery key at all, and
+was removed in November 2026 after a lockout.
 
-**Why a separate passphrase instead of reusing your login password:**
-Supabase doesn't hand your app the raw login password back after
-authentication (nor should it), and tying encryption to a password you
-might later reset through Supabase's own password-reset flow would
-silently orphan old encrypted data. A separate passphrase avoids that
-entanglement entirely, at the cost of one extra prompt per browser
-session.
+**Why not use the login password?** Supabase receives it at login, and
+resetting it would leave the agenda locked with a password nobody has.
+
+**What it doesn't hide:** email addresses, save times and approximate
+size. And because the app itself is delivered from the web, people are
+still trusting that the published code does what it says.
 
 **Additional hardening included:**
 - `vercel.json` sets response headers (`X-Frame-Options`,
@@ -210,10 +202,7 @@ session.
 **Suggested future hardening**, not implemented here to keep this change
 reviewable: a strict Content-Security-Policy (skipped because it needs
 your specific Supabase project URL hardcoded, which `vercel.json` can't
-read from an environment variable at header-definition time), and an
-optional encrypted "recovery key" export so a lost passphrase isn't
-automatically total data loss — a real cryptographic design tradeoff
-worth thinking through deliberately rather than bolting on.
+read from an environment variable at header-definition time).
 
 ## Suggested next steps as you grow this
 

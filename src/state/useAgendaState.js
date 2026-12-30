@@ -62,7 +62,9 @@ function seedTasks() {
   ];
 }
 
-export function useAgendaState() {
+// `vault` is the open lock from EncryptionGate; the repository uses it to
+// encrypt and decrypt. It never changes while the app is on screen.
+export function useAgendaState(vault) {
   const [ready, setReady] = useState(false);
   // True only when the initial load failed. The UI shows a "couldn't load /
   // retry" screen instead of an empty agenda, so a transient error can never
@@ -100,6 +102,11 @@ export function useAgendaState() {
   const stateJsonRef = useRef(null);
   // Guards against two server pulls overlapping.
   const inFlightRef = useRef(false);
+  // Counts saves started and finished. A pull that overlaps a save would read
+  // the copy from before it and undo what was just changed.
+  const savesStartedRef = useRef(0);
+  const savesFinishedRef = useRef(0);
+  const [saveRetry, setSaveRetry] = useState(0);
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2200); };
 
@@ -124,7 +131,7 @@ export function useAgendaState() {
   const loadData = useCallback(async () => {
     setLoadError(false);
     try {
-      const d = await loadAgendaData();
+      const d = await loadAgendaData(vault);
       if (d && d.tasks?.length) {
         applyData(d);
         // Mark this exact content as "already persisted" so we don't do a
@@ -172,10 +179,15 @@ export function useAgendaState() {
     // Only pull when the current state already matches what we last saved or
     // synced — i.e. there are no pending local edits to protect.
     if (stateJsonRef.current !== lastPersistedRef.current) return;
+    if (savesStartedRef.current !== savesFinishedRef.current) return;
+    const savesBefore = savesStartedRef.current;
     inFlightRef.current = true;
     try {
-      const d = await loadAgendaData();
+      const d = await loadAgendaData(vault);
       if (!d) return;
+      // Something was edited or saved while we were reading: what we read is
+      // already out of date, so leave it for the next pull.
+      if (savesStartedRef.current !== savesBefore || stateJsonRef.current !== lastPersistedRef.current) return;
       const remoteJson = snapshotJSON({ ...d, streak: computeStreak(d.tasks || [], todayISO()) });
       if (remoteJson === lastPersistedRef.current) return; // server has nothing new
       lastPersistedRef.current = remoteJson;
@@ -206,7 +218,7 @@ export function useAgendaState() {
   // the same guarded pull so remote edits also show up instantly.
   useEffect(() => {
     if (!ready) return;
-    const unsubscribe = subscribeAgenda(() => syncFromServer());
+    const unsubscribe = subscribeAgenda(vault, () => syncFromServer());
     return unsubscribe;
   }, [ready, syncFromServer]);
 
@@ -233,11 +245,20 @@ export function useAgendaState() {
       // symptoms like "my changes don't survive a refresh" impossible to
       // diagnose from the console. Now it's at least logged.
       lastPersistedRef.current = json;
-      saveAgendaData(snapshot)
-        .catch((e) => console.error("Failed to save agenda data:", e));
+      savesStartedRef.current += 1;
+      saveAgendaData(snapshot, vault)
+        .catch((e) => {
+          console.error("Failed to save agenda data:", e);
+          // Not saved after all: mark it unsaved so a pull can't replace it,
+          // say so, and try again shortly.
+          if (lastPersistedRef.current === json) lastPersistedRef.current = null;
+          showToast("Couldn't save. Trying again…");
+          setTimeout(() => setSaveRetry((n) => n + 1), 4000);
+        })
+        .finally(() => { savesFinishedRef.current += 1; });
     }, 400);
     return () => clearTimeout(h);
-  }, [tasks, goals, fitness, dayNotes, weekGoals, journalEntries, events, dark, streak, pomodoro, ready]);
+  }, [tasks, goals, fitness, dayNotes, weekGoals, journalEntries, events, dark, streak, pomodoro, ready, saveRetry]);
 
   // ---- pomodoro ticking ----
   // Lives here (rather than in the UI) so it's part of the same state

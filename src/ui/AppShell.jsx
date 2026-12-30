@@ -307,7 +307,7 @@ function Sidebar({ view, setView, dark, setDark, pomodoro, setPomodoro, streak, 
           <div className="sidebar-block-title">Account</div>
           <div className="account-email" title={userEmail}>{userEmail}</div>
           <button className="theme-toggle" onClick={onOpenSecurity}>
-            <ShieldCheck size={16} /> <span>Two-factor auth</span>
+            <ShieldCheck size={16} /> <span>Security</span>
           </button>
           <button className="theme-toggle logout-btn" onClick={onLogout}>
             <LogOut size={16} /> <span>Log out</span>
