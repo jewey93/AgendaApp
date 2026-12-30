@@ -122,6 +122,7 @@ export const authStyles = `
   .auth-card p + p { margin-top: -8px; }
   .auth-note { background:#1C2536; color:#C3CDDC; border-radius:8px; padding:10px 12px; font-size:12.5px; line-height:1.55; margin-bottom:16px; }
   .auth-note.warn { background:rgba(240,183,94,0.12); color:#F0B75E; }
+  .auth-note strong { display:block; font-size:13.5px; margin-bottom:3px; }
   .auth-pass { position:relative; display:block; }
   .auth-card .auth-pass input { width:100%; padding-right:40px; }
   .auth-pass button { position:absolute; right:2px; top:0; bottom:0; width:36px; display:flex; align-items:center; justify-content:center; background:none; border:none; color:#93A0B4; cursor:pointer; }

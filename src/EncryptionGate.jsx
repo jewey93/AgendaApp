@@ -12,7 +12,8 @@
  *   - Lost both:      the agenda can't be opened by anyone. The only thing
  *                     left is to erase it and start again.
  *
- * The recovery key must be typed back in part before the lock is created.
+ * The recovery key must be typed back in part, and the box ticked, before
+ * the lock is created.
  * Skipping past it is how people end up locked out.
  * ------------------------------------------------------------------
  */
@@ -44,10 +45,11 @@ export default function EncryptionGate({ session, loginPassword, onLogout }) {
   const [recoveryKey, setRecoveryKey] = useState("");
   const [typedKey, setTypedKey] = useState("");
   const [stay, setStay] = useState(false);
+  const [understood, setUnderstood] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const go = (next) => { setStep(next); setError(""); setPassphrase(""); setConfirm(""); setTypedKey(""); };
+  const go = (next) => { setStep(next); setError(""); setPassphrase(""); setConfirm(""); setTypedKey(""); setUnderstood(false); };
 
   const enter = useCallback(async (opened) => {
     // A leftover readable copy is tidied up on the way in. If that fails,
@@ -101,6 +103,7 @@ export default function EncryptionGate({ session, loginPassword, onLogout }) {
     setError("");
     setRecoveryKey(createRecoveryKey());
     setTypedKey("");
+    setUnderstood(false);
     setStep("saveKey");
   };
 
@@ -109,6 +112,7 @@ export default function EncryptionGate({ session, loginPassword, onLogout }) {
     if (cleanRecoveryKey(typedKey) !== recoveryKey.slice(-4)) {
       return setError("Those aren't the last 4 characters of your recovery key. Check the copy you saved.");
     }
+    if (!understood) return setError("Please tick the box to confirm you've saved your recovery key.");
     await attempt("", async () => {
       try {
         const opened = await createVault({ passphrase, recoveryKey, oldAgenda });
@@ -199,6 +203,10 @@ export default function EncryptionGate({ session, loginPassword, onLogout }) {
             Choose a passphrase that only you know. Your agenda is encrypted with it on this device, so nobody else can read it, including the people who run Daily Agenda.
             {hasAgenda ? " Everything already in your agenda stays, and gets locked too." : ""}
           </p>
+          <div className="auth-note warn">
+            <strong>Nobody can reset this passphrase for you.</strong>
+            It isn't like your login password, which can be reset by email. If you forget it, only the recovery key on the next screen will open your agenda. Lose both, and everything in it is gone for good.
+          </div>
           {message}
           <form onSubmit={choosePassphrase}>
             {managerHint}
@@ -214,14 +222,21 @@ export default function EncryptionGate({ session, loginPassword, onLogout }) {
       {step === "saveKey" && (
         <div className="auth-card">
           <div className="auth-brand"><KeyRound size={18} /> Save your recovery key</div>
-          <p className="auth-sub">This opens your agenda if you ever forget your passphrase. Save it somewhere other than this device, such as a password manager or a piece of paper.</p>
+          <p className="auth-sub">This is the only other way into your agenda if you forget your passphrase. Save it now, somewhere other than this device, such as a password manager or a piece of paper.</p>
           <RecoveryKey value={recoveryKey} email={email} />
-          <div className="auth-note warn">We don't have a copy. If you lose both your passphrase and this key, nobody can open your agenda, including us.</div>
+          <div className="auth-note warn">
+            <strong>We don't have a copy, and you won't see this key again.</strong>
+            If you lose both your passphrase and this key, nobody can open your agenda, including us.
+          </div>
           {message}
           <form onSubmit={finishSetup}>
             <label>
               <span>Type the last 4 characters of your saved key</span>
               <input type="text" autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={6} required value={typedKey} onChange={(e) => setTypedKey(e.target.value)} />
+            </label>
+            <label className="auth-check">
+              <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
+              <span>I've saved my recovery key. I understand that if I lose it and my passphrase, my tasks, goals and journal can't be recovered.</span>
             </label>
             <button type="submit" disabled={busy}><Lock size={16} /> {busy ? "Locking your agenda…" : "Lock my agenda"}</button>
           </form>

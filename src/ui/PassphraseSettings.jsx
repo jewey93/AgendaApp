@@ -84,7 +84,7 @@ export default function PassphraseSettings() {
         </form>
       ) : (
         <>
-          <p className="sec-text">{done || "Your agenda is locked with a passphrase only you know. Your recovery key opens it if you forget."}</p>
+          <p className="sec-text">{done || "Nobody can reset your passphrase for you. Your recovery key is the only other way in, so if you're not sure where yours is, get a new one now."}</p>
           <div className="modal-foot" style={{ padding: 0, border: "none", flexWrap: "wrap" }}>
             <button type="button" className="ghost-btn" onClick={() => show("passphrase")}><Lock size={14} /> Change passphrase</button>
             <button type="button" className="ghost-btn" onClick={() => show("key")}><KeyRound size={14} /> New recovery key</button>

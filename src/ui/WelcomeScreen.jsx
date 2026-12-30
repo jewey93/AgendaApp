@@ -241,7 +241,7 @@ export default function WelcomeScreen({ onSignUp, onLogIn }) {
         <section className="wl-safe wl-inset">
           <div>
             <h2>Nobody else can read your agenda. Not even us.</h2>
-            <p>Everything you write is encrypted on your device before it's saved. It opens with a passphrase that only you know.</p>
+            <p>Everything you write is encrypted on your device before it's saved. It opens with a passphrase that only you know. Nobody can reset it for you, so you'll also get a recovery key to keep somewhere safe.</p>
           </div>
           <dl>
             <div><dt>What you see</dt><dd className="wl-plain">6pm grocery run</dd></div>
